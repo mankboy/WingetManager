@@ -1,5 +1,7 @@
 # WingetManager Documentation
 
+**Written by Simon Andrews (simon@sacomm.ch)**
+
 ## Overview
 
 WingetManager is a graphical user interface (GUI) application for managing Windows packages through the Windows Package Manager (winget). It provides an easy-to-use interface for viewing installed packages, checking for updates, installing new software, and uninstalling existing applications.
@@ -242,6 +244,87 @@ Ensure Windows Package Manager is installed:
 
 ## Version History
 
+### Version 2.1.0 (2025-12-17)
+
+- **Multi-language support** with automatic system language detection
+  - Supports English (EN), German (DE), French (FR), and Italian (IT)
+  - Language menu in menu bar to switch languages on-the-fly
+  - All UI elements, dialogs, and messages are fully localized
+  - Defaults to system language if supported, otherwise English
+- **New "Usage Guide" in Help menu**
+  - Comprehensive usage instructions in the selected language
+  - Explains all tabs, buttons, and features
+  - Tips for best practices
+
+### Version 2.0.0 (2025-12-17)
+
+- **Added Menu Bar** with File and Help menus
+  - File > Exit to close the application
+  - Help > About with version info and feature list
+  - Author credit displayed in menu bar: "Written by Simon Andrews (simon@sacomm.ch)"
+- **Improved MSIX package uninstall** handling
+  - Automatically extracts base package ID from MSIX\ prefix
+  - Falls back to name-based uninstall if ID-based fails
+- **Removed "No Updates" button** from Installed Packages tab
+
+### Version 1.4.2 (2025-12-17)
+
+- **Fixed corrupted Source column text** in Search & Install results
+  - Enhanced `Clean-TextField` to remove leading non-ASCII characters (like `ª` before "winget")
+  - Removes isolated non-ASCII characters at word boundaries
+- **Default sorting changed** - both Installed Packages and Search & Install now sort by Name ascending (A-Z)
+
+### Version 1.4.1 (2025-12-17)
+
+- **Default sorting for list views**
+  - Installed Packages and Search & Install: Name column sorted ascending (A-Z) by default
+- **Fixed wrapped line parsing** in winget output
+  - Handles continuation lines where "winget" or "msstore" appears on a separate line
+  - Fixes VS Code and other packages not being detected as installed in Top 100
+
+### Version 1.4.0 (2025-12-17)
+
+- **Fixed winget output parsing** using column-position-based parsing instead of whitespace splitting
+  - Correctly handles packages with "Available" version column (like Sublime Text, Claude, Python Launcher)
+  - Version numbers no longer incorrectly appear in Source column
+- **Non-blocking installation queue system** (up to 5 apps)
+  - Queue multiple installations without blocking the GUI
+  - Background job processing with progress tracking
+  - Queue status display in command log
+- **Improved Command Log behavior**
+  - Smart auto-scroll that pauses when user is selecting text for copying
+  - Resumes auto-scroll when user clicks elsewhere
+- **Tab selection improvements**
+  - Auto-refresh Installed Packages on tab selection
+  - Preserves green/yellow highlighting during silent refresh
+  - 10-minute cache for update checks
+- **Fixed Top 100 Apps scrolling** - can now scroll to all 100 items
+- **Removed Refresh List button** - replaced by automatic refresh on tab selection
+- **Centered Install button and Silent Install checkbox** on Search & Install and Top 100 tabs
+- **Replaced FileZilla with Cyberduck** in Top 100 (FileZilla not available in winget)
+
+### Version 1.3.0 (2025-12-17)
+
+- **Expanded to "Top 100 Apps"** tab with comprehensive list including AI applications
+  - 100 curated apps across 13 categories (AI, Browser, Development, Utilities, Security, Media, Communication, Office, Graphics, System, File Transfer, Gaming, Runtime)
+  - **New AI category** featuring 18 AI/ML desktop apps: Claude, ChatGPT, Ollama, LM Studio, Cursor, Jan, ComfyUI, Chatbox, Cherry Studio, Poe, Buzz, Perplexity Comet, Claude Code, Witsy, LobeHub, Msty, AI Shell, Khoj
+  - Additional apps: Vivaldi, Sublime Text, Postman, JetBrains IDEs, Wireshark, VPNs (ProtonVPN, Mullvad), video editors (Kdenlive, Shotcut), Krita, Telegram, Canva, LocalSend, Syncthing, and more
+  - Color-coded rows by category (AI = light magenta/pink)
+
+### Version 1.2.0 (2025-12-17)
+
+- **New "Top 50 Apps" tab** with curated list of essential Windows applications
+  - 50 hand-picked apps across 12 categories (Browser, Development, Utilities, Security, Media, Communication, Office, Graphics, System, File Transfer, Gaming, Runtime)
+  - Color-coded rows by category for easy browsing
+  - One-click installation from the curated list
+  - Descriptions and winget IDs for each app
+  - Research sources: TechSpot, Geeky Gadgets, Neowin, MajorGeeks, BGR, Windows Forum
+
+### Version 1.1.1 (2025-12-17)
+
+- Fixed search functionality not displaying results (CRLF line ending parsing bug)
+- Improved carriage return handling in output cleaner to find last non-empty segment
+
 ### Version 1.1.0 (2025-12-16)
 
 - Full screen launch with maximized window
@@ -252,6 +335,7 @@ Ensure Windows Package Manager is installed:
 - Sort direction indicators (▲/▼) in column headers
 - Improved command log output cleaning (removes progress spinners and control characters)
 - Enhanced search result parsing with column-position detection
+- Verbose INFO logging for all operations
 
 ### Version 1.0.0 (2025-12-16)
 

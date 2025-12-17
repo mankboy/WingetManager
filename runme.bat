@@ -1,4 +1,6 @@
 @echo off
+:: WingetManager Launcher v2.1.0
+:: Written by Simon Andrews simon@sacomm.ch
 :: Run WingetManager as Administrator with hidden console window
 :: This batch file launches PowerShell with elevated privileges
 
