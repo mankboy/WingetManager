@@ -30,6 +30,8 @@ $script:Strings = @{
 
         # Menu items
         MenuFile = "File"
+        MenuExport = "Export Package List..."
+        MenuImport = "Import Package List..."
         MenuExit = "Exit"
         MenuHelp = "Help"
         MenuAbout = "About"
@@ -158,6 +160,8 @@ TIPS
 
         # Menu items
         MenuFile = "Datei"
+        MenuExport = "Paketliste exportieren..."
+        MenuImport = "Paketliste importieren..."
         MenuExit = "Beenden"
         MenuHelp = "Hilfe"
         MenuAbout = "Über"
@@ -286,6 +290,8 @@ TIPPS
 
         # Menu items
         MenuFile = "Fichier"
+        MenuExport = "Exporter la liste..."
+        MenuImport = "Importer la liste..."
         MenuExit = "Quitter"
         MenuHelp = "Aide"
         MenuAbout = "À propos"
@@ -414,6 +420,8 @@ CONSEILS
 
         # Menu items
         MenuFile = "File"
+        MenuExport = "Esporta lista pacchetti..."
+        MenuImport = "Importa lista pacchetti..."
         MenuExit = "Esci"
         MenuHelp = "Aiuto"
         MenuAbout = "Informazioni"
@@ -558,6 +566,8 @@ function Apply-Language {
 
     # Update menu items
     $fileMenu.Text = Get-LocalizedString 'MenuFile'
+    $exportMenuItem.Text = Get-LocalizedString 'MenuExport'
+    $importMenuItem.Text = Get-LocalizedString 'MenuImport'
     $exitMenuItem.Text = Get-LocalizedString 'MenuExit'
     $helpMenu.Text = Get-LocalizedString 'MenuHelp'
     $aboutMenuItem.Text = Get-LocalizedString 'MenuAbout'
@@ -645,9 +655,22 @@ $menuStrip = New-Object System.Windows.Forms.MenuStrip
 # File menu
 $fileMenu = New-Object System.Windows.Forms.ToolStripMenuItem
 $fileMenu.Text = Get-LocalizedString 'MenuFile'
+
+$exportMenuItem = New-Object System.Windows.Forms.ToolStripMenuItem
+$exportMenuItem.Text = Get-LocalizedString 'MenuExport'
+$exportMenuItem.Add_Click({ Export-PackageList })
+
+$importMenuItem = New-Object System.Windows.Forms.ToolStripMenuItem
+$importMenuItem.Text = Get-LocalizedString 'MenuImport'
+$importMenuItem.Add_Click({ Import-PackageList })
+
 $exitMenuItem = New-Object System.Windows.Forms.ToolStripMenuItem
 $exitMenuItem.Text = Get-LocalizedString 'MenuExit'
 $exitMenuItem.Add_Click({ $form.Close() })
+
+$fileMenu.DropDownItems.Add($exportMenuItem) | Out-Null
+$fileMenu.DropDownItems.Add($importMenuItem) | Out-Null
+$fileMenu.DropDownItems.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
 $fileMenu.DropDownItems.Add($exitMenuItem) | Out-Null
 
 # Language menu
@@ -1595,19 +1618,18 @@ function Process-NextQueueItem {
 
     Write-Info "Starting queued installation: $($item.Name) (ID: $($item.ID))"
 
-    # Build arguments
-    $silentArg = if ($item.Silent) { "--silent" } else { "--interactive" }
-    $installArgs = "install `"$($item.ID)`" --accept-source-agreements --accept-package-agreements $silentArg"
-
     # Start the installation job
     $script:currentInstallJob = Start-Job -ScriptBlock {
-        param($wingetArgs)
-        $output = & winget $wingetArgs.Split(' ') 2>&1 | Out-String
+        param($id, $isSilent)
+        $argsList = @("install", $id, "--accept-source-agreements", "--accept-package-agreements")
+        if ($isSilent) { $argsList += "--silent" } else { $argsList += "--interactive" }
+
+        $output = & winget $argsList 2>&1 | Out-String
         return @{
             Output = $output
             ExitCode = $LASTEXITCODE
         }
-    } -ArgumentList $installArgs
+    } -ArgumentList $item.ID, $item.Silent
 }
 
 # Queue timer tick handler
@@ -1739,6 +1761,56 @@ function Load-PackageCache {
         # Silently fail - will do fresh load
     }
     return $null
+}
+
+# Function to export package list
+function Export-PackageList {
+    $saveFileDialog = New-Object System.Windows.Forms.SaveFileDialog
+    $saveFileDialog.Filter = "JSON Files (*.json)|*.json|All Files (*.*)|*.*"
+    $saveFileDialog.Title = Get-LocalizedString 'MenuExport'
+    $saveFileDialog.FileName = "winget-packages.json"
+
+    if ($saveFileDialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+        try {
+            $exportData = @{
+                Created = (Get-Date).ToString("o")
+                Packages = $script:allPackages | Select-Object Name, ID, Source
+            }
+            $exportData | ConvertTo-Json -Depth 2 | Set-Content -Path $saveFileDialog.FileName -Encoding UTF8
+            [System.Windows.Forms.MessageBox]::Show("Export successful!", "Export", "OK", "Information")
+        } catch {
+            [System.Windows.Forms.MessageBox]::Show("Export failed: $($_.Exception.Message)", "Error", "OK", "Error")
+        }
+    }
+}
+
+# Function to import package list
+function Import-PackageList {
+    $openFileDialog = New-Object System.Windows.Forms.OpenFileDialog
+    $openFileDialog.Filter = "JSON Files (*.json)|*.json|All Files (*.*)|*.*"
+    $openFileDialog.Title = Get-LocalizedString 'MenuImport'
+
+    if ($openFileDialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+        try {
+            $json = Get-Content -Path $openFileDialog.FileName -Raw | ConvertFrom-Json
+            $count = 0
+            foreach ($pkg in $json.Packages) {
+                # Check if already installed
+                $existing = $script:allPackages | Where-Object { $_.ID -eq $pkg.ID }
+                if (-not $existing) {
+                    Add-ToInstallQueue -Name $pkg.Name -ID $pkg.ID -Silent $true -Source "Import"
+                    $count++
+                }
+            }
+            if ($count -gt 0) {
+                 [System.Windows.Forms.MessageBox]::Show("Added $count packages to installation queue.", "Import", "OK", "Information")
+            } else {
+                 [System.Windows.Forms.MessageBox]::Show("No new packages to install. All packages in the list are already installed.", "Import", "OK", "Information")
+            }
+        } catch {
+            [System.Windows.Forms.MessageBox]::Show("Import failed: $($_.Exception.Message)", "Error", "OK", "Error")
+        }
+    }
 }
 
 # Sorting state for ListViews
