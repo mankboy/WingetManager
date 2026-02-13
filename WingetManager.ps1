@@ -5,8 +5,8 @@
 # Or use runme.bat to launch with Administrator privileges
 # File encoding: UTF-8 with BOM for proper display of accented characters
 
-$script:Version = "2.1.0"
-$script:VersionDate = "2025-12-17"
+$script:Version = "3.0.0"
+$script:VersionDate = "2026-02-13"
 $script:Author = "Simon Andrews"
 $script:Email = "simon@sacomm.ch"
 
@@ -567,7 +567,7 @@ function Apply-Language {
     # Update tab names
     $tabInstalled.Text = Get-LocalizedString 'TabInstalled'
     $tabSearch.Text = Get-LocalizedString 'TabSearch'
-    $tabTop100.Text = Get-LocalizedString 'TabTop100'
+    $tabTop50.Text = Get-LocalizedString 'TabTop100'
 
     # Update buttons - Installed tab
     $refreshButton.Text = Get-LocalizedString 'BtnRefresh'
@@ -1217,14 +1217,20 @@ $listView.Columns.Add("Update Status", 100) | Out-Null
 $listView.Columns.Add("Source", 80) | Out-Null
 
 # Create buttons for Installed Packages tab - Row 1
+$refreshButton = New-Object System.Windows.Forms.Button
+$refreshButton.Location = New-Object System.Drawing.Point(10, 10)
+$refreshButton.Size = New-Object System.Drawing.Size(100, 30)
+$refreshButton.Text = "Refresh"
+$refreshButton.UseVisualStyleBackColor = $true
+
 $checkUpdatesButton = New-Object System.Windows.Forms.Button
-$checkUpdatesButton.Location = New-Object System.Drawing.Point(10, 10)
+$checkUpdatesButton.Location = New-Object System.Drawing.Point(120, 10)
 $checkUpdatesButton.Size = New-Object System.Drawing.Size(120, 30)
 $checkUpdatesButton.Text = "Check Updates"
 $checkUpdatesButton.UseVisualStyleBackColor = $true
 
 $updateButton = New-Object System.Windows.Forms.Button
-$updateButton.Location = New-Object System.Drawing.Point(140, 10)
+$updateButton.Location = New-Object System.Drawing.Point(250, 10)
 $updateButton.Size = New-Object System.Drawing.Size(100, 30)
 $updateButton.Text = "Update"
 $updateButton.UseVisualStyleBackColor = $true
@@ -2943,6 +2949,7 @@ function Uninstall-SelectedPackage {
 }
 
 # Event handlers for Installed Packages tab
+$refreshButton.Add_Click({ Refresh-PackageList })
 $checkUpdatesButton.Add_Click({ Check-Updates -Force })
 $updateButton.Add_Click({ Update-SelectedPackage })
 $updateAllButton.Add_Click({ Update-AllPackages })
@@ -3034,6 +3041,7 @@ $top50ListView.Add_DoubleClick({
 
 # Add controls to Installed Packages tab
 $tabInstalled.Controls.Add($listView)
+$tabInstalled.Controls.Add($refreshButton)
 $tabInstalled.Controls.Add($checkUpdatesButton)
 $tabInstalled.Controls.Add($updateButton)
 $tabInstalled.Controls.Add($updateAllButton)
