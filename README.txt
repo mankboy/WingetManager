@@ -1,5 +1,5 @@
 ================================================================================
-                         WingetManager v2.1.0
+                         WingetManager v3.0.0
 ================================================================================
 
 A Windows GUI application for managing packages via Windows Package Manager
