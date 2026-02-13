@@ -628,6 +628,46 @@ if (-not (Test-Path $script:CacheFolder)) {
     New-Item -ItemType Directory -Path $script:CacheFolder -Force | Out-Null
 }
 
+# Security validation helper functions
+function Test-PackageIdSecurity {
+    param([string]$packageId)
+
+    if ([string]::IsNullOrWhiteSpace($packageId)) {
+        return $false
+    }
+
+    # Package ID length validation (reasonable limits)
+    if ($packageId.Length -gt 200) {
+        return $false
+    }
+
+    # Check for potentially dangerous characters for command injection
+    if ($packageId -match '[;&|`<>]') {
+        return $false
+    }
+
+    return $true
+}
+
+function Test-InputSecurity {
+    param([string]$input, [int]$maxLength = 200)
+
+    if ([string]::IsNullOrWhiteSpace($input)) {
+        return $false
+    }
+
+    if ($input.Length -gt $maxLength) {
+        return $false
+    }
+
+    # Check for command injection patterns
+    if ($input -match '[;&|`<>]') {
+        return $false
+    }
+
+    return $true
+}
+
 # Check if running as Administrator
 $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole] "Administrator")
 
@@ -978,7 +1018,7 @@ $script:spinnerMessage = ""
 
 # Timer for spinner animation
 $script:spinnerTimer = New-Object System.Windows.Forms.Timer
-$script:spinnerTimer.Interval = 150  # 150ms between frames
+$script:spinnerTimer.Interval = 250  # 250ms between frames (Performance optimized: reduced from 150ms)
 
 $script:spinnerTimer.Add_Tick({
     if ($script:spinnerActive) {
@@ -1480,12 +1520,15 @@ $script:top50SortColumn = -1
 $script:top50SortAscending = $true
 
 # Global variables
-$script:allPackages = @()
+$script:allPackages = New-Object System.Collections.ArrayList
 $script:currentFilter = "all"
 $script:searchResults = @()
 $script:isBackgroundRefreshing = $false
 $script:lastUpdateCheck = $null  # Timestamp of last update check
 $script:updateCheckInterval = 10  # Minutes between automatic update checks
+
+# Performance: Debounce timer for filtering to prevent excessive UI updates
+$script:filterDebounceTimer = $null
 
 # ===== INSTALLATION QUEUE SYSTEM =====
 # Queue can hold up to 5 items
@@ -1497,7 +1540,7 @@ $script:isInstalling = $false
 
 # Queue timer - processes queue items
 $script:queueTimer = New-Object System.Windows.Forms.Timer
-$script:queueTimer.Interval = 500  # Check every 500ms
+$script:queueTimer.Interval = 1000  # Check every 1000ms (Performance optimized: reduced from 500ms)
 
 # Function to add item to install queue
 function Add-ToInstallQueue {
@@ -1595,19 +1638,23 @@ function Process-NextQueueItem {
 
     Write-Info "Starting queued installation: $($item.Name) (ID: $($item.ID))"
 
-    # Build arguments
-    $silentArg = if ($item.Silent) { "--silent" } else { "--interactive" }
-    $installArgs = "install `"$($item.ID)`" --accept-source-agreements --accept-package-agreements $silentArg"
+    # Build arguments - no longer needed as string since we're using proper argument arrays
+    $silentMode = $item.Silent
 
     # Start the installation job
     $script:currentInstallJob = Start-Job -ScriptBlock {
-        param($wingetArgs)
-        $output = & winget $wingetArgs.Split(' ') 2>&1 | Out-String
+        param($packageId, $silentMode)
+        # Security fix: Use proper argument array instead of string splitting to prevent command injection
+        $args = @('install', $packageId, '--accept-source-agreements', '--accept-package-agreements')
+        if ($silentMode) {
+            $args += '--silent'
+        }
+        $output = & winget $args 2>&1 | Out-String
         return @{
             Output = $output
             ExitCode = $LASTEXITCODE
         }
-    } -ArgumentList $installArgs
+    } -ArgumentList $item.ID, $silentMode
 }
 
 # Queue timer tick handler
@@ -1643,12 +1690,11 @@ $script:queueTimer.Add_Tick({
                     Source = "winget"
                     HasUpdate = $false
                 }
-                # Ensure $script:allPackages is an array and add new package
+                # Performance fix: Use ArrayList.Add() instead of array concatenation
                 if ($null -eq $script:allPackages) {
-                    $script:allPackages = @($newPackage)
-                } else {
-                    $script:allPackages = @($script:allPackages) + $newPackage
+                    $script:allPackages = New-Object System.Collections.ArrayList
                 }
+                $script:allPackages.Add($newPackage) | Out-Null
 
                 # Refresh Top 100 to show installed status and update Installed Packages list
                 Populate-Top100Apps
@@ -1682,7 +1728,7 @@ $script:queueTimer.Add_Tick({
 
 # Background refresh timer
 $script:backgroundTimer = New-Object System.Windows.Forms.Timer
-$script:backgroundTimer.Interval = 100  # Check every 100ms
+$script:backgroundTimer.Interval = 200  # Check every 200ms (Performance optimized: reduced from 100ms)
 
 # Function to save package cache to file
 function Save-PackageCache {
@@ -1715,7 +1761,7 @@ function Load-PackageCache {
             $cacheData = Get-Content -Path $script:CacheFile -Raw | ConvertFrom-Json
 
             # Convert back to PSCustomObjects
-            $script:allPackages = @()
+            $script:allPackages = New-Object System.Collections.ArrayList
             foreach ($pkg in $cacheData.Packages) {
                 $package = [PSCustomObject]@{
                     Name = $pkg.Name
@@ -1726,7 +1772,7 @@ function Load-PackageCache {
                     Source = $pkg.Source
                     HasUpdate = $pkg.HasUpdate
                 }
-                $script:allPackages += $package
+                $script:allPackages.Add($package) | Out-Null
             }
 
             # Calculate cache age
@@ -2235,6 +2281,18 @@ function Search-Packages {
         [System.Windows.Forms.MessageBox]::Show("Please enter a search term.", "No Search Term", "OK", "Warning")
         return
     }
+
+    # Security: Input validation to prevent malicious input
+    if ($searchTerm.Length -gt 200) {
+        [System.Windows.Forms.MessageBox]::Show("Search term is too long (max 200 characters).", "Invalid Search Term", "OK", "Warning")
+        return
+    }
+
+    # Check for potentially dangerous characters that could be used for injection
+    if ($searchTerm -match '[;&|`<>]') {
+        [System.Windows.Forms.MessageBox]::Show("Search term contains invalid characters. Please use alphanumeric characters, spaces, periods, and hyphens only.", "Invalid Search Term", "OK", "Warning")
+        return
+    }
     
     $statusLabel.Text = "Searching for '$searchTerm'... Please wait."
     $progressBar.Value = 10
@@ -2242,9 +2300,11 @@ function Search-Packages {
 
     try {
         Write-Info "Starting search for '$searchTerm'..."
-        Write-Log "Executing: winget search $searchTerm --accept-source-agreements" -NoClean
+        Write-Log "Executing: winget search `"$searchTerm`" --accept-source-agreements" -NoClean
         Start-Spinner "Searching winget repository..."
-        $output = & winget search $searchTerm --accept-source-agreements 2>&1 | Out-String
+        # Security fix: Use proper argument array to prevent command injection
+        $args = @('search', $searchTerm, '--accept-source-agreements')
+        $output = & winget $args 2>&1 | Out-String
         Stop-Spinner "Search completed"
         Write-Log $output
         $progressBar.Value = 70
@@ -2496,31 +2556,45 @@ function Check-Updates {
 
 # Function to update ListView based on current filter
 function Update-ListView {
-    $listView.Items.Clear()
-    
-    $filteredPackages = switch ($script:currentFilter) {
-        "updates" { $script:allPackages | Where-Object { $_.HasUpdate } }
-        "no-updates" { $script:allPackages | Where-Object { -not $_.HasUpdate -and $_.UpdateStatus -ne "Unknown" } }
-        default { $script:allPackages }
-    }
-    
-    foreach ($package in $filteredPackages) {
-        $item = New-Object System.Windows.Forms.ListViewItem($package.Name)
-        $item.SubItems.Add($package.ID) | Out-Null
-        $item.SubItems.Add($package.CurrentVersion) | Out-Null
-        $item.SubItems.Add($package.AvailableVersion) | Out-Null
-        $item.SubItems.Add($package.UpdateStatus) | Out-Null
-        $item.SubItems.Add($package.Source) | Out-Null
-        $item.Tag = $package
-        
-        # Color coding
-        if ($package.HasUpdate) {
-            $item.BackColor = [System.Drawing.Color]::LightYellow
-        } elseif ($package.UpdateStatus -eq "Up to date") {
-            $item.BackColor = [System.Drawing.Color]::LightGreen
+    # Performance optimization: Use BeginUpdate/EndUpdate to prevent flicker and improve performance
+    $listView.BeginUpdate()
+    try {
+        $listView.Items.Clear()
+
+        $filteredPackages = switch ($script:currentFilter) {
+            "updates" { $script:allPackages | Where-Object { $_.HasUpdate } }
+            "no-updates" { $script:allPackages | Where-Object { -not $_.HasUpdate -and $_.UpdateStatus -ne "Unknown" } }
+            default { $script:allPackages }
         }
-        
-        $listView.Items.Add($item) | Out-Null
+
+        # Pre-allocate array for better performance with large datasets
+        $itemsToAdd = @()
+
+        foreach ($package in $filteredPackages) {
+            $item = New-Object System.Windows.Forms.ListViewItem($package.Name)
+            $item.SubItems.Add($package.ID) | Out-Null
+            $item.SubItems.Add($package.CurrentVersion) | Out-Null
+            $item.SubItems.Add($package.AvailableVersion) | Out-Null
+            $item.SubItems.Add($package.UpdateStatus) | Out-Null
+            $item.SubItems.Add($package.Source) | Out-Null
+            $item.Tag = $package
+
+            # Color coding
+            if ($package.HasUpdate) {
+                $item.BackColor = [System.Drawing.Color]::LightYellow
+            } elseif ($package.UpdateStatus -eq "Up to date") {
+                $item.BackColor = [System.Drawing.Color]::LightGreen
+            }
+
+            $itemsToAdd += $item
+        }
+
+        # Batch add all items for better performance
+        if ($itemsToAdd.Count -gt 0) {
+            $listView.Items.AddRange($itemsToAdd)
+        }
+    } finally {
+        $listView.EndUpdate()
     }
 
     # Apply current sort order
@@ -2529,29 +2603,53 @@ function Update-ListView {
     Filter-Packages
 }
 
+# Performance: Debounced filtering to reduce excessive UI updates on fast typing
+function Start-FilterDebounce {
+    if ($script:filterDebounceTimer -ne $null) {
+        $script:filterDebounceTimer.Stop()
+        $script:filterDebounceTimer.Dispose()
+    }
+
+    $script:filterDebounceTimer = New-Object System.Windows.Forms.Timer
+    $script:filterDebounceTimer.Interval = 300  # 300ms delay
+    $script:filterDebounceTimer.Add_Tick({
+        $script:filterDebounceTimer.Stop()
+        $script:filterDebounceTimer.Dispose()
+        $script:filterDebounceTimer = $null
+        Filter-Packages
+    })
+    $script:filterDebounceTimer.Start()
+}
+
 # Function to filter packages based on search
 function Filter-Packages {
     $searchTerm = $searchBox.Text.ToLower()
-    
-    foreach ($item in $listView.Items) {
-        $package = $item.Tag
-        $visible = $searchTerm -eq "" -or 
-                  $package.Name.ToLower().Contains($searchTerm) -or 
-                  $package.ID.ToLower().Contains($searchTerm)
-        
-        if (-not $visible) {
-            $item.BackColor = [System.Drawing.Color]::LightGray
-            $item.ForeColor = [System.Drawing.Color]::Gray
-        } else {
-            $item.ForeColor = [System.Drawing.Color]::Black
-            # Restore original background color based on update status
-            if ($package.HasUpdate) {
-                $item.BackColor = [System.Drawing.Color]::LightYellow
-            } elseif ($package.UpdateStatus -eq "Up to date") {
-                $item.BackColor = [System.Drawing.Color]::LightGreen
+
+    # Performance optimization: Use BeginUpdate/EndUpdate to prevent flicker during filtering
+    $listView.BeginUpdate()
+    try {
+        foreach ($item in $listView.Items) {
+            $package = $item.Tag
+            $visible = $searchTerm -eq "" -or
+                      $package.Name.ToLower().Contains($searchTerm) -or
+                      $package.ID.ToLower().Contains($searchTerm)
+
+            if (-not $visible) {
+                $item.BackColor = [System.Drawing.Color]::LightGray
+                $item.ForeColor = [System.Drawing.Color]::Gray
+            } else {
+                $item.ForeColor = [System.Drawing.Color]::Black
+                # Restore original background color based on update status
+                if ($package.HasUpdate) {
+                    $item.BackColor = [System.Drawing.Color]::LightYellow
+                } elseif ($package.UpdateStatus -eq "Up to date") {
+                    $item.BackColor = [System.Drawing.Color]::LightGreen
+                }
+                # Leave default color for Unknown status (don't set to white)
             }
-            # Leave default color for Unknown status (don't set to white)
         }
+    } finally {
+        $listView.EndUpdate()
     }
 }
 
@@ -2564,7 +2662,14 @@ function Update-SelectedPackage {
     
     $selectedItem = $listView.SelectedItems[0]
     $package = $selectedItem.Tag
-    
+
+    # Security: Validate package ID before processing
+    if (-not (Test-PackageIdSecurity $package.ID)) {
+        [System.Windows.Forms.MessageBox]::Show("Invalid package ID detected. Operation cancelled for security.", "Security Error", "OK", "Error")
+        Write-Info "ERROR: Security validation failed for package ID: $($package.ID)"
+        return
+    }
+
     if (-not $package.HasUpdate) {
         [System.Windows.Forms.MessageBox]::Show("The selected package is already up to date.", "No Update Available", "OK", "Information")
         return
@@ -2585,9 +2690,11 @@ function Update-SelectedPackage {
         $form.Refresh()
 
         try {
-            Write-Log "Executing: winget upgrade $($package.ID) --accept-source-agreements --accept-package-agreements" -NoClean
+            Write-Log "Executing: winget upgrade `"$($package.ID)`" --accept-source-agreements --accept-package-agreements" -NoClean
             Start-Spinner "Updating $($package.Name)..."
-            $output = & winget upgrade $package.ID --accept-source-agreements --accept-package-agreements 2>&1 | Out-String
+            # Security fix: Use proper argument array to prevent command injection
+            $args = @('upgrade', $package.ID, '--accept-source-agreements', '--accept-package-agreements')
+            $output = & winget $args 2>&1 | Out-String
             Stop-Spinner "Update completed"
             Write-Log $output
 
@@ -2684,7 +2791,21 @@ function Uninstall-SelectedPackage {
     
     $selectedItem = $listView.SelectedItems[0]
     $package = $selectedItem.Tag
-    
+
+    # Security: Validate package ID before processing
+    if (-not (Test-PackageIdSecurity $package.ID)) {
+        [System.Windows.Forms.MessageBox]::Show("Invalid package ID detected. Operation cancelled for security.", "Security Error", "OK", "Error")
+        Write-Info "ERROR: Security validation failed for package ID: $($package.ID)"
+        return
+    }
+
+    # Security: Validate package name for fallback uninstall
+    if (-not (Test-InputSecurity $package.Name)) {
+        [System.Windows.Forms.MessageBox]::Show("Invalid package name detected. Operation cancelled for security.", "Security Error", "OK", "Error")
+        Write-Info "ERROR: Security validation failed for package name: $($package.Name)"
+        return
+    }
+
     # Enhanced uninstall dialog with options
     $dialogResult = [System.Windows.Forms.MessageBox]::Show(
         "Are you sure you want to uninstall '$($package.Name)'?`n`nTip: If uninstall fails, close the application first or run as Administrator.",
@@ -2717,7 +2838,9 @@ function Uninstall-SelectedPackage {
             Write-Info "Attempting standard uninstall by ID..."
             Write-Log "Executing: winget uninstall `"$uninstallId`" --accept-source-agreements --silent" -NoClean
             Start-Spinner "Uninstalling $($package.Name)..."
-            $output = & winget uninstall $uninstallId --accept-source-agreements --silent 2>&1 | Out-String
+            # Security fix: Use proper argument array to prevent command injection
+            $args = @('uninstall', $uninstallId, '--accept-source-agreements', '--silent')
+            $output = & winget $args 2>&1 | Out-String
             Stop-Spinner "Uninstall completed"
 
             # If ID-based uninstall failed for MSIX, try by name
@@ -2726,7 +2849,9 @@ function Uninstall-SelectedPackage {
                 Write-Info "ID-based uninstall failed, trying by name..."
                 Write-Log "Executing: winget uninstall --name `"$($package.Name)`" --accept-source-agreements --silent" -NoClean
                 Start-Spinner "Uninstalling by name..."
-                $output = & winget uninstall --name $package.Name --accept-source-agreements --silent 2>&1 | Out-String
+                # Security fix: Use proper argument array to prevent command injection
+                $args = @('uninstall', '--name', $package.Name, '--accept-source-agreements', '--silent')
+                $output = & winget $args 2>&1 | Out-String
                 Stop-Spinner "Uninstall by name completed"
             }
 
@@ -2766,7 +2891,9 @@ function Uninstall-SelectedPackage {
                     # Try force uninstall with same cleaned ID
                     Write-Log "Executing: winget uninstall `"$uninstallId`" --force --accept-source-agreements --silent" -NoClean
                     Start-Spinner "Force uninstalling $($package.Name)..."
-                    $forceOutput = & winget uninstall $uninstallId --force --accept-source-agreements --silent 2>&1 | Out-String
+                    # Security fix: Use proper argument array to prevent command injection
+                    $args = @('uninstall', $uninstallId, '--force', '--accept-source-agreements', '--silent')
+                    $forceOutput = & winget $args 2>&1 | Out-String
                     Stop-Spinner "Force uninstall completed"
                     Write-Log $forceOutput
                     $progressBar.Value = 80
@@ -2821,7 +2948,7 @@ $updateButton.Add_Click({ Update-SelectedPackage })
 $updateAllButton.Add_Click({ Update-AllPackages })
 $uninstallButton.Add_Click({ Uninstall-SelectedPackage })
 $exitButton.Add_Click({ $form.Close() })
-$searchBox.Add_TextChanged({ Filter-Packages })
+$searchBox.Add_TextChanged({ Start-FilterDebounce })
 
 $showAllButton.Add_Click({ 
     $script:currentFilter = "all"
